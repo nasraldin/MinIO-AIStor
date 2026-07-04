@@ -8,6 +8,8 @@ The default stack starts one AIStor server container for local development and e
 - AIStor Console: `http://localhost:9001`
 - Bootstrap buckets: `objects`, `tables`, `files`
 
+![MinIO AIStor dashboard](screenshot.png)
+
 > The included distributed Compose topology is available as an explicit alternate for licenses that support distributed mode. For production high availability, run AIStor across separate hosts with locally attached drives, or use the AIStor Kubernetes Operator.
 
 ## Files
