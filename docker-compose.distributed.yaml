@@ -1,0 +1,152 @@
+name: ${COMPOSE_PROJECT_NAME:-aistor}-distributed
+
+x-aistor-common: &aistor-common
+  image: ${AISTOR_IMAGE:-quay.io/minio/aistor/minio:latest}
+  command: server --console-address ":9001" http://aistor{1...4}/data{1...2} --license /minio.license
+  expose:
+    - "9000"
+    - "9001"
+  environment:
+    MINIO_ROOT_USER_FILE: /run/secrets/aistor_root_user
+    MINIO_ROOT_PASSWORD_FILE: /run/secrets/aistor_root_password
+    MINIO_SERVER_URL: ${AISTOR_SERVER_URL:-http://localhost:9000}
+    MINIO_BROWSER_REDIRECT_URL: ${AISTOR_BROWSER_REDIRECT_URL:-http://localhost:9001}
+  secrets:
+    - aistor_root_user
+    - aistor_root_password
+  restart: unless-stopped
+  stop_grace_period: 2m
+  ulimits:
+    nofile:
+      soft: 1048576
+      hard: 1048576
+  security_opt:
+    - no-new-privileges:true
+  healthcheck:
+    test: ["CMD", "mc", "ready", "local"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 30s
+  networks:
+    - aistor
+
+services:
+  aistor1:
+    <<: *aistor-common
+    hostname: aistor1
+    volumes:
+      - data1-1:/data1
+      - data1-2:/data2
+      - ${AISTOR_LICENSE_FILE:-./license}:/minio.license:ro
+
+  aistor2:
+    <<: *aistor-common
+    hostname: aistor2
+    volumes:
+      - data2-1:/data1
+      - data2-2:/data2
+      - ${AISTOR_LICENSE_FILE:-./license}:/minio.license:ro
+
+  aistor3:
+    <<: *aistor-common
+    hostname: aistor3
+    volumes:
+      - data3-1:/data1
+      - data3-2:/data2
+      - ${AISTOR_LICENSE_FILE:-./license}:/minio.license:ro
+
+  aistor4:
+    <<: *aistor-common
+    hostname: aistor4
+    volumes:
+      - data4-1:/data1
+      - data4-2:/data2
+      - ${AISTOR_LICENSE_FILE:-./license}:/minio.license:ro
+
+  nginx:
+    image: ${NGINX_IMAGE:-nginx:1.27-alpine}
+    hostname: nginx
+    depends_on:
+      aistor1:
+        condition: service_healthy
+      aistor2:
+        condition: service_healthy
+      aistor3:
+        condition: service_healthy
+      aistor4:
+        condition: service_healthy
+    ports:
+      - "${AISTOR_API_PORT:-9000}:9000"
+      - "${AISTOR_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q --spider http://127.0.0.1:9000/minio/health/live || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - aistor
+
+  aistor-init:
+    image: ${MC_IMAGE:-quay.io/minio/mc:latest}
+    depends_on:
+      nginx:
+        condition: service_healthy
+    environment:
+      AISTOR_BUCKET_OBJECTS: ${AISTOR_BUCKET_OBJECTS:-objects}
+      AISTOR_BUCKET_TABLES: ${AISTOR_BUCKET_TABLES:-tables}
+      AISTOR_BUCKET_FILES: ${AISTOR_BUCKET_FILES:-files}
+    secrets:
+      - aistor_root_user
+      - aistor_root_password
+    entrypoint: ["/bin/sh"]
+    command:
+      - -ec
+      - |
+        ACCESS_KEY="$$(cat /run/secrets/aistor_root_user)"
+        SECRET_KEY="$$(cat /run/secrets/aistor_root_password)"
+
+        until mc alias set aistor http://nginx:9000 "$$ACCESS_KEY" "$$SECRET_KEY"; do
+          echo "Waiting for AIStor to accept S3 credentials..."
+          sleep 3
+        done
+
+        for bucket in "$$AISTOR_BUCKET_OBJECTS" "$$AISTOR_BUCKET_TABLES" "$$AISTOR_BUCKET_FILES"; do
+          mc mb --ignore-existing "aistor/$$bucket"
+          mc version enable "aistor/$$bucket"
+        done
+
+        mc admin info aistor
+    restart: "no"
+    networks:
+      - aistor
+
+secrets:
+  aistor_root_user:
+    file: ${AISTOR_ROOT_USER_FILE:-./secrets/aistor_root_user}
+  aistor_root_password:
+    file: ${AISTOR_ROOT_PASSWORD_FILE:-./secrets/aistor_root_password}
+
+networks:
+  aistor:
+    driver: bridge
+
+volumes:
+  data1-1:
+  data1-2:
+  data2-1:
+  data2-2:
+  data3-1:
+  data3-2:
+  data4-1:
+  data4-2:

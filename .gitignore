@@ -1,0 +1,19 @@
+.env
+.env.*
+!.env.example
+
+# AIStor licenses are bearer credentials and must not be committed.
+license
+minio.license
+*.license
+
+# Local Docker Compose secrets.
+secrets/*
+!secrets/.gitignore
+
+# Optional local TLS material.
+certs/*
+!certs/.gitignore
+
+# Local tooling noise.
+.DS_Store
